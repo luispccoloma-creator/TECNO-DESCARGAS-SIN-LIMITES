@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
         dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
         LinearLayout base = vertical();
         base.setFitsSystemWindows(true);
+        base.setBackgroundResource(R.drawable.fondo);
 
         direccion = new EditText(this);
         direccion.setHint("Escribe o copia un enlace");
