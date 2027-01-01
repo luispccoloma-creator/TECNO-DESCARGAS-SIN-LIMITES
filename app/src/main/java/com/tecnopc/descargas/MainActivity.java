@@ -1,14 +1,21 @@
 package com.tecnopc.descargas;
 
-import android.app.Activity;
-import android.app.DownloadManager;
-import android.content.Intent;
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
 import android.database.Cursor;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.*;
+import android.provider.MediaStore;
 import android.provider.Settings;
-import android.webkit.URLUtil;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.*;
 import android.widget.*;
+import java.io.File;
 import java.io.InputStream;
 import java.net.*;
 import java.util.Scanner;
@@ -17,73 +24,196 @@ import org.json.*;
 public class MainActivity extends Activity {
     static final String API = "https://api.github.com/repos/luispccoloma-creator/TECNO-DESCARGAS-SIN-LIMITES/releases/latest";
     DownloadManager dm;
-    LinearLayout lista;
+    EditText direccion;
+    WebView web;
+    LinearLayout lista, panel;
+    ScrollView descargas;
+    String ultimoCopiado = "";
     final Handler reloj = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-        LinearLayout base = new LinearLayout(this);
-        base.setOrientation(LinearLayout.VERTICAL);
-        base.setPadding(40, 40, 40, 40);
-        EditText enlace = new EditText(this);
-        enlace.setHint("Pega el enlace de descarga directa");
-        Button bajar = new Button(this);
-        bajar.setText("Descargar");
-        Button actualizar = new Button(this);
-        actualizar.setText("Buscar actualización (v" + BuildConfig.VERSION_NAME + ")");
-        lista = new LinearLayout(this);
-        lista.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(lista);
-        base.addView(enlace);
-        base.addView(bajar);
-        base.addView(actualizar);
-        base.addView(scroll);
-        setContentView(base);
+        LinearLayout base = vertical();
+        base.setFitsSystemWindows(true);
 
-        bajar.setOnClickListener(v -> {
-            String url = enlace.getText().toString().trim();
-            if (!URLUtil.isHttpUrl(url) && !URLUtil.isHttpsUrl(url)) { aviso("Enlace no válido"); return; }
-            String nombre = URLUtil.guessFileName(url, null, null);
-            seguir(descargar(url, nombre), nombre, false);
-            enlace.setText("");
+        direccion = new EditText(this);
+        direccion.setHint("Escribe o copia un enlace");
+        direccion.setSingleLine();
+        direccion.setImeOptions(EditorInfo.IME_ACTION_GO);
+        direccion.setOnEditorActionListener((v, a, e) -> { abrir(); return true; });
+
+        LinearLayout botones = new LinearLayout(this);
+        boton(botones, "Ir", this::abrir);
+        boton(botones, "Bajar", () -> {
+            String u = direccion.getText().toString().trim();
+            if (esEnlace(u)) bajar(u, null, null, null, null);
+            else aviso("Enlace no válido");
         });
-        actualizar.setOnClickListener(v -> new Thread(this::revisar).start());
+        boton(botones, "Navegador", () -> ver(true));
+        boton(botones, "Descargas", () -> ver(false));
+
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView w, String url) { direccion.setText(url); }
+        });
+        web.setDownloadListener((url, agente, disposicion, mime, largo) -> {
+            if (!esEnlace(url)) { aviso("Esta página usa un tipo de descarga que la app aún no admite"); return; }
+            web.evaluateJavascript("(document.querySelector('meta[property=\"og:image\"]')||{}).content||''",
+                r -> bajar(url, agente, disposicion, mime, r.replace("\"", "")));
+        });
+        web.loadUrl("https://www.google.com");
+
+        lista = vertical();
+        boton(lista, "Buscar actualización (v" + BuildConfig.VERSION_NAME + ")", () -> new Thread(this::revisar).start());
+        descargas = new ScrollView(this);
+        descargas.addView(lista);
+
+        base.addView(direccion);
+        base.addView(botones);
+        base.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        base.addView(descargas, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(base);
+        ver(true);
     }
 
-    long descargar(String url, String nombre) {
+    LinearLayout vertical() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    void boton(LinearLayout donde, String texto, Runnable accion) {
+        Button b = new Button(this);
+        b.setText(texto);
+        b.setOnClickListener(v -> accion.run());
+        if (donde.getOrientation() == LinearLayout.HORIZONTAL) donde.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        else donde.addView(b);
+    }
+
+    void ver(boolean navegador) {
+        web.setVisibility(navegador ? View.VISIBLE : View.GONE);
+        descargas.setVisibility(navegador ? View.GONE : View.VISIBLE);
+    }
+
+    boolean esEnlace(String u) { return URLUtil.isHttpUrl(u) || URLUtil.isHttpsUrl(u); }
+
+    void abrir() {
+        String t = direccion.getText().toString().trim();
+        web.loadUrl(esEnlace(t) ? t : "https://www.google.com/search?q=" + Uri.encode(t));
+        ver(true);
+    }
+
+    @Override public void onBackPressed() {
+        if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+    }
+
+    // Android solo deja leer el portapapeles cuando la app está en pantalla
+    @Override public void onWindowFocusChanged(boolean enfocada) {
+        super.onWindowFocusChanged(enfocada);
+        if (!enfocada) return;
+        ClipData c = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) return;
+        String t = String.valueOf(c.getItemAt(0).coerceToText(this)).trim();
+        if (esEnlace(t) && !t.equals(ultimoCopiado)) {
+            ultimoCopiado = t;
+            direccion.setText(t);
+            aviso("Enlace pegado. Toca Ir o Bajar");
+        }
+    }
+
+    long encolar(String url, String nombre, String agente) {
         DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
         r.setTitle(nombre);
+        String galleta = CookieManager.getInstance().getCookie(url);
+        if (galleta != null) r.addRequestHeader("Cookie", galleta);
+        if (agente != null) r.addRequestHeader("User-Agent", agente);
         r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-        r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nombre);
+        if (Build.VERSION.SDK_INT >= 29) r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nombre);
+        else r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nombre);
         return dm.enqueue(r);
     }
 
-    void seguir(long id, String nombre, boolean instalarAlFinal) {
+    void bajar(String url, String agente, String disposicion, String mime, String portada) {
+        String nombre = URLUtil.guessFileName(url, disposicion, mime);
+        seguir(encolar(url, nombre, agente), nombre, portada, false);
+        ver(false);
+    }
+
+    void seguir(long id, String nombre, String portada, boolean instalarAlFinal) {
+        LinearLayout fila = new LinearLayout(this);
+        fila.setPadding(20, 20, 20, 20);
+        FrameLayout caratula = new FrameLayout(this);
+        TextView dibujo = new TextView(this);
+        String n = nombre.toLowerCase();
+        dibujo.setText(n.matches(".*\\.(mp4|mkv|avi|webm)") ? "🎬" : n.matches(".*\\.(mp3|m4a|flac|wav)") ? "🎵"
+            : n.matches(".*\\.(zip|rar|7z)") ? "🗜️" : n.endsWith(".apk") ? "📦" : "📄");
+        dibujo.setTextSize(40);
+        dibujo.setGravity(Gravity.CENTER);
+        ImageView imagen = new ImageView(this);
+        imagen.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        caratula.addView(dibujo, new FrameLayout.LayoutParams(-1, -1));
+        caratula.addView(imagen, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout datos = vertical();
+        datos.setPadding(20, 0, 0, 0);
         TextView texto = new TextView(this);
         ProgressBar barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        lista.addView(texto);
-        lista.addView(barra);
+        datos.addView(texto);
+        datos.addView(barra, new LinearLayout.LayoutParams(-1, -2));
+        fila.addView(caratula, new LinearLayout.LayoutParams(180, 180));
+        fila.addView(datos, new LinearLayout.LayoutParams(0, -2, 1));
+        lista.addView(fila, 1);
+
+        if (portada != null && esEnlace(portada)) new Thread(() -> {
+            try (InputStream in = new URL(portada).openStream()) {
+                Bitmap bm = BitmapFactory.decodeStream(in);
+                runOnUiThread(() -> imagen.setImageBitmap(bm));
+            } catch (Exception e) { /* se queda el dibujo */ }
+        }).start();
+
         reloj.post(new Runnable() {
             public void run() {
                 try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(id))) {
-                    if (!c.moveToFirst()) return;
+                    if (!c.moveToFirst()) { texto.setText(nombre + "\nCancelada"); return; }
                     int estado = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
                     long hecho = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
                     long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
-                    if (total > 0) barra.setProgress((int) (hecho * 100 / total));
-                    texto.setText(nombre + "  " + hecho / 1048576 + " MB");
+                    int por = total > 0 ? (int) (hecho * 100 / total) : 0;
+                    barra.setProgress(por);
+                    texto.setText(nombre + "\n" + (total > 0 ? por + "%  " : "") + hecho / 1048576 + " MB");
                     if (estado == DownloadManager.STATUS_SUCCESSFUL) {
-                        texto.setText(nombre + "  ✔ Completado");
+                        barra.setProgress(100);
+                        texto.setText(nombre + "\n100%  ✔ Completado");
+                        miniatura(Uri.parse(c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))).getPath(), imagen);
                         if (instalarAlFinal) instalar(id);
                         return;
                     }
-                    if (estado == DownloadManager.STATUS_FAILED) { texto.setText(nombre + "  ✖ Falló"); return; }
+                    if (estado == DownloadManager.STATUS_FAILED) { texto.setText(nombre + "\n✖ Falló"); return; }
                 }
                 reloj.postDelayed(this, 500);
             }
         });
+    }
+
+    void miniatura(String ruta, ImageView imagen) {
+        try {
+            String n = ruta.toLowerCase();
+            if (n.matches(".*\\.(jpg|jpeg|png|webp|gif)")) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inSampleSize = 4;
+                imagen.setImageBitmap(BitmapFactory.decodeFile(ruta, o));
+            } else if (n.matches(".*\\.(mp4|mkv|avi|webm)")) {
+                Bitmap bm = ThumbnailUtils.createVideoThumbnail(ruta, MediaStore.Video.Thumbnails.MINI_KIND);
+                if (bm != null) imagen.setImageBitmap(bm);
+            } else if (n.endsWith(".apk")) {
+                PackageInfo p = getPackageManager().getPackageArchiveInfo(ruta, 0);
+                p.applicationInfo.sourceDir = p.applicationInfo.publicSourceDir = ruta;
+                Drawable d = p.applicationInfo.loadIcon(getPackageManager());
+                imagen.setImageDrawable(d);
+            }
+        } catch (Exception e) { /* se queda el dibujo */ }
     }
 
     void revisar() {
@@ -103,7 +233,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
                     return;
                 }
-                seguir(descargar(apk, "actualizacion-" + nueva + ".apk"), "Actualización", true);
+                seguir(encolar(apk, "actualizacion-" + nueva + ".apk", null), "Actualización.apk", null, true);
             });
         } catch (Exception e) {
             runOnUiThread(() -> aviso("No se pudo buscar la actualización"));
