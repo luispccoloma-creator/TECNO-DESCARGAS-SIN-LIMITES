@@ -28,13 +28,15 @@ public class MainActivity extends Activity {
     EditText direccion;
     WebView web;
     LinearLayout lista, panel;
-    ScrollView descargas;
+    ScrollView descargas, ajustes;
+    SharedPreferences prefs;
     String ultimoCopiado = "";
     final Handler reloj = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        prefs = getSharedPreferences("ajustes", MODE_PRIVATE);
         LinearLayout base = vertical();
         base.setFitsSystemWindows(true);
         base.setBackgroundResource(R.drawable.fondo);
@@ -52,8 +54,9 @@ public class MainActivity extends Activity {
             if (esEnlace(u)) bajar(u, null, null, null, null);
             else aviso("Enlace no válido");
         });
-        boton(botones, "Navegador", () -> ver(true));
-        boton(botones, "Descargas", () -> ver(false));
+        boton(botones, "Web", () -> ver(true));
+        boton(botones, "Lista", () -> ver(false));
+        boton(botones, "Ajustes", () -> { web.setVisibility(View.GONE); descargas.setVisibility(View.GONE); ajustes.setVisibility(View.VISIBLE); });
 
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true);
@@ -69,15 +72,34 @@ public class MainActivity extends Activity {
         web.loadUrl("https://www.google.com");
 
         lista = vertical();
-        boton(lista, "Buscar actualización (v" + BuildConfig.VERSION_NAME + ")", () -> new Thread(this::revisar).start());
+        TextView titulo = new TextView(this);
+        titulo.setText("Mis descargas");
+        titulo.setTextSize(20);
+        titulo.setPadding(20, 20, 20, 20);
+        lista.addView(titulo);
+        LinearLayout opciones = vertical();
+        opciones.setPadding(30, 30, 30, 30);
+        opcion(opciones, "Descargar solo con WiFi", "wifi");
+        opcion(opciones, "Buscar actualización al abrir", "auto");
+        boton(opciones, "Borrar historial y cookies del navegador", () -> {
+            web.clearHistory();
+            web.clearCache(true);
+            CookieManager.getInstance().removeAllCookies(null);
+            aviso("Datos del navegador borrados");
+        });
+        boton(opciones, "Buscar actualización (v" + BuildConfig.VERSION_NAME + ")", () -> { ver(false); new Thread(this::revisar).start(); });
+        ajustes = new ScrollView(this);
+        ajustes.addView(opciones);
         descargas = new ScrollView(this);
         descargas.addView(lista);
 
         base.addView(direccion);
-        base.addView(botones);
         base.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         base.addView(descargas, new LinearLayout.LayoutParams(-1, 0, 1));
+        base.addView(ajustes, new LinearLayout.LayoutParams(-1, 0, 1));
+        base.addView(botones);
         setContentView(base);
+        if (prefs.getBoolean("auto", false)) new Thread(this::revisar).start();
         ver(true);
     }
 
@@ -90,12 +112,24 @@ public class MainActivity extends Activity {
     void boton(LinearLayout donde, String texto, Runnable accion) {
         Button b = new Button(this);
         b.setText(texto);
+        b.setAllCaps(false);
+        if (donde.getOrientation() == LinearLayout.HORIZONTAL) { b.setSingleLine(); b.setTextSize(13); b.setPadding(0, 0, 0, 0); }
         b.setOnClickListener(v -> accion.run());
         if (donde.getOrientation() == LinearLayout.HORIZONTAL) donde.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         else donde.addView(b);
     }
 
+    void opcion(LinearLayout donde, String texto, String clave) {
+        Switch s = new Switch(this);
+        s.setText(texto);
+        s.setPadding(0, 30, 0, 30);
+        s.setChecked(prefs.getBoolean(clave, false));
+        s.setOnCheckedChangeListener((v, si) -> prefs.edit().putBoolean(clave, si).apply());
+        donde.addView(s);
+    }
+
     void ver(boolean navegador) {
+        ajustes.setVisibility(View.GONE);
         web.setVisibility(navegador ? View.VISIBLE : View.GONE);
         descargas.setVisibility(navegador ? View.GONE : View.VISIBLE);
     }
@@ -135,6 +169,7 @@ public class MainActivity extends Activity {
         r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         if (Build.VERSION.SDK_INT >= 29) r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nombre);
         else r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nombre);
+        if (prefs.getBoolean("wifi", false)) r.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI);
         return dm.enqueue(r);
     }
 
