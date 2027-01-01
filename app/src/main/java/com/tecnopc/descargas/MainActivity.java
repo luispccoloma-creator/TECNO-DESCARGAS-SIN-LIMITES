@@ -14,6 +14,7 @@ import android.provider.Settings;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.*;
+import android.webkit.CookieManager;
 import android.widget.*;
 import java.io.File;
 import java.io.InputStream;
